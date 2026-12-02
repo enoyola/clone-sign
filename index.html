@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clone Sign</title>
+<style>
+  :root{
+    --bg:#0b0b0f; --fg:#f4f1ea; --muted:#a19d94; --accent:#ff7a1a;
+    --panel:rgba(16,16,22,.72); --line:rgba(255,255,255,.09);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+    font:14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  canvas#out{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;display:block}
+  video{display:none}
+  [hidden]{display:none !important}
+  body.clean .hud, body.clean #signChecks{display:none !important}
+
+  .hud{position:fixed;left:16px;right:16px;display:flex;gap:10px;align-items:center;pointer-events:none;z-index:2}
+  .hud.top{top:16px;justify-content:space-between}
+  .hud.bottom{bottom:16px;flex-direction:column}
+  .pill{pointer-events:auto;background:var(--panel);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    border:1px solid var(--line);border-radius:999px;padding:8px 14px;display:flex;gap:10px;align-items:center;white-space:nowrap}
+  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+  .status{min-width:260px}
+  .ring{width:22px;height:22px;transform:rotate(-90deg)}
+  .ring circle{fill:none;stroke-width:4}
+  .ring .track{stroke:rgba(255,255,255,.15)}
+  .ring .fill{stroke:var(--accent);stroke-linecap:round;stroke-dasharray:94.25;stroke-dashoffset:94.25;transition:stroke-dashoffset .06s linear}
+  #recBadge{color:#ff5a5a;font-weight:600;font-variant-numeric:tabular-nums}
+
+  #signChecks{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:2;font:12px ui-monospace,monospace;
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 10px;color:var(--muted)}
+  #signChecks b.y{color:#7dffa0} #signChecks b.n{color:#ff8a8a}
+  #toast{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:3;background:var(--accent);color:#1a0d00;
+    font-weight:600;border-radius:10px;padding:8px 14px;transition:opacity .25s;opacity:0;pointer-events:none}
+  #toast.show{opacity:1}
+  #big{position:fixed;inset:0;display:grid;place-items:center;z-index:2;pointer-events:none;
+    font-size:min(28vw,220px);font-weight:800;color:#fff;text-shadow:0 6px 40px rgba(0,0,0,.6)}
+  #big.small{font-size:28px;place-items:start center;padding-top:110px}
+  #big.small span{background:#ff3b3b;border-radius:999px;padding:8px 18px;font-variant-numeric:tabular-nums}
+
+  .controls{flex-wrap:wrap;justify-content:center;border-radius:18px;padding:8px 10px}
+  .lbl{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em;padding-left:4px}
+  .sep{width:1px;height:20px;background:var(--line)}
+  button{font:inherit;color:var(--fg);background:rgba(255,255,255,.06);border:1px solid var(--line);
+    border-radius:10px;padding:6px 11px;cursor:pointer}
+  button:hover{background:rgba(255,255,255,.12)}
+  .seg{display:flex;gap:4px}
+  select{font:inherit;color:var(--fg);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;padding:6px 8px;max-width:200px}
+  select option{background:#1b1b22}
+  .seg button.on,.tog.on{background:var(--accent);border-color:var(--accent);color:#1a0d00;font-weight:600}
+  .act{font-weight:600}
+  .rec.on{background:#ff3b3b;border-color:#ff3b3b;color:#fff}
+  kbd{font:11px ui-monospace,monospace;opacity:.6;margin-left:4px}
+  #takes{display:flex;gap:6px}
+  .chip{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 10px;font-size:13px}
+  .chip small{color:var(--muted)}
+  .chip button{padding:1px 7px;border-radius:999px;font-size:11px}
+
+  #intro{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at center,#1a1420 0%,#0b0b0f 70%);z-index:5}
+  .card{max-width:460px;padding:32px;text-align:center}
+  .card h1{margin:12px 0 8px;font-size:34px;letter-spacing:-.01em}
+  .card p{color:var(--muted);margin:0 0 14px}
+  .card ol{text-align:left;margin:0 0 22px;padding-left:20px}
+  .card ol li{margin:6px 0}
+  .card .go{background:var(--accent);border-color:var(--accent);color:#1a0d00;font-weight:700;padding:12px 22px;border-radius:12px;font-size:16px}
+  .card .err{color:#ff8a8a;margin-top:14px;min-height:1.4em}
+</style>
+</head>
+<body>
+<canvas id="out" width="1280" height="720"></canvas>
+<video id="cam" playsinline muted></video>
+<div id="big" hidden></div>
+<div id="signChecks" hidden></div>
+<div id="toast"></div>
+
+<div class="hud top">
+  <div class="pill brand"><span class="dot"></span><b>Clone Sign</b></div>
+  <div class="pill status">
+    <svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="track"/><circle cx="18" cy="18" r="15" class="fill" id="ringFill"/></svg>
+    <span id="statusText">Loading…</span>
+  </div>
+  <div class="pill" id="recBadge" hidden>● REC <span id="recTime">0:00</span></div>
+</div>
+
+<div class="hud bottom">
+  <div class="pill controls">
+    <span class="lbl">Clones</span>
+    <div class="seg" id="modeSeg">
+      <button data-m="mirror" class="on" title="Clones copy you live">Mirror</button>
+      <button data-m="act" title="Clones play your recorded moves">Act</button>
+      <button data-m="mix" title="Half mirror, half act">Mix</button>
+    </div>
+    <span class="sep"></span>
+    <button class="act rec" id="moveBtn" title="3-second countdown, then records up to 5 s of you">Record move<kbd>M</kbd></button>
+    <div id="takes" hidden></div>
+  </div>
+  <div class="pill controls">
+    <span class="lbl">Count</span>
+    <div class="seg" id="countSeg">
+      <button data-n="1" title="One clone takes your exact spot and plays your latest move — then you can walk away (1)">Stand-in</button>
+      <button data-n="2">2</button><button data-n="4" class="on">4</button><button data-n="6">6</button>
+    </div>
+    <span class="sep"></span>
+    <button class="tog" id="echoBtn" title="Mirroring clones lag behind you (E)">Echo</button>
+    <button class="tog" id="handsBtn" title="Show hand tracking + sign checks (H)">Hands</button>
+    <button class="tog on" id="soundBtn">Sound</button>
+    <span class="sep"></span>
+    <span class="lbl">Edge</span>
+    <div class="seg" id="edgeSeg" title="How tightly the cutout hugs your body (T cycles)">
+      <button data-e="tight">Tight</button><button data-e="normal" class="on">Normal</button><button data-e="soft">Soft</button>
+    </div>
+    <button class="tog on" id="hdBtn" title="HD cutout: sharper edges, slightly slower. Off = fast model">HD</button>
+    <button class="tog on" id="snapBtn" title="Snap the cutout to real edges in the full-res image (GPU). S toggles">Snap</button>
+    <span class="sep"></span>
+    <button class="act" id="castBtn">Cast<kbd>Space</kbd></button>
+    <button class="act rec" id="recBtn">Record video<kbd>R</kbd></button>
+    <select id="camSel" title="Which camera to use" hidden></select>
+    <button id="hideBtn" title="Hide all controls for a clean screen recording (U brings them back)">Hide UI<kbd>U</kbd></button>
+  </div>
+</div>
+
+<div id="intro">
+  <div class="card">
+    <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+      <rect x="25" y="4" width="6" height="40" rx="3" fill="#f4f1ea"/>
+      <rect x="33" y="4" width="6" height="40" rx="3" fill="#f4f1ea"/>
+      <rect x="10" y="22" width="44" height="6" rx="3" fill="#ff7a1a"/>
+      <rect x="10" y="30" width="44" height="6" rx="3" fill="#ff7a1a"/>
+    </svg>
+    <h1>Clone Sign</h1>
+    <p>Make the sign on camera and multiply yourself.</p>
+    <ol>
+      <li>Stand back so your head, shoulders and both hands are in frame.</li>
+      <li>On each hand, raise the <b>index + middle</b> fingers and curl the rest.</li>
+      <li>Cross them: one pair pointing <b>up</b>, the other <b>sideways</b>, palms roughly facing the camera. Hold briefly.</li>
+      <li>Want clones that do their own thing? <b>Record move</b> first, then pick <b>Act</b>.</li>
+    </ol>
+    <button class="go" id="startBtn">Start camera</button>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+
+<script type="module">
+import { FilesetResolver, HandLandmarker, ImageSegmenter }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const HAND_MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const SEG_MODELS = {
+  // 6 classes (background, hair, body-skin, face-skin, clothes, others) — much cleaner edges
+  hd:   "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
+  fast: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite",
+};
+// person-confidence window mapped to 0→1 alpha; higher = tighter cutout, less background halo
+const MASK_W = 320;   // working width of the cutout mask (≈ the model's real detail)
+const SEG_IN_W = 640; // the model shrinks everything to 256px anyway; feeding it 640px is free quality-wise and cheaper
+// person-confidence window → alpha. CPU path is a soft ramp; the edge-snapped (GPU) path can be much narrower.
+const EDGES     = { tight: [0.6, 0.9],  normal: [0.45, 0.8],  soft: [0.3, 0.7] };
+const GL_EDGES  = { tight: [0.6, 0.76], normal: [0.45, 0.62], soft: [0.3, 0.5] };
+
+const $ = s => document.querySelector(s);
+const video = $('#cam'), out = $('#out'), ctx = out.getContext('2d');
+const statusText = $('#statusText'), ringFill = $('#ringFill');
+
+// ---------- tuning ----------
+const HOLD_S = 0.4;          // how long the sign must be held
+const MIN_ANGLE = 35;        // degrees between the two finger pairs
+const GRACE_S = 0.35;        // keep counting the sign through short tracking dropouts
+const MOVE_MAX_S = 5, MAX_TAKES = 3, TAKE_SCALE = 0.6, TAKE_FPS = 20;  // ~150 MB per 5 s move at 1080p
+const RING_FULL = 38, RING_SMALL = 10;   // past frames kept at full res (Echo needs up to 36)
+
+// ---------- state ----------
+let hands, segmenter, files, W = 1280, H = 720;
+const segmenters = {}; let quality = 'hd', edge = 'normal', prevConf = null;
+const mk = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
+const [frame, fctx] = mk();     // mirrored camera frame
+const [maskC, mctx] = mk();     // person alpha mask (unmirrored, model resolution)
+const [cut, cctx]   = mk();     // you, cut out, full res
+const [segIn, sctx] = mk();     // small copy of the frame for the segmenter
+let confU8 = null, snap = true;
+let maskImg = null, hasMask = false, bbox = null;
+let personCx = 0.5, personCy = 0.55;   // normalized, mirrored space
+
+let ring = [], ringHead = -1, ringCount = 0;
+
+// clone slots: x offset (fraction of width), scale, base delay (frames)
+const SLOTS = [
+  { x: -0.30, s: 0.95, d: 3 }, { x: 0.30, s: 0.95, d: 3 },
+  { x: -0.17, s: 0.80, d: 6 }, { x: 0.17, s: 0.80, d: 6 },
+  { x: -0.42, s: 0.76, d: 9 }, { x: 0.42, s: 0.76, d: 9 },
+  { x: 0, s: 1, d: 0 },   // 6: stand-in — sits exactly where you are
+];
+const STANDIN = 6;
+const DRAW_ORDER = [STANDIN, 4, 5, 2, 3, 0, 1];
+const MIX_ACTS = [false, true, true, false, false, true, true];
+const clones = SLOTS.map(() => ({ on: false, t0: -1e9, off: 0, rate: 1 }));
+let count = 4, active = false, echo = false, showHands = false, soundOn = true, mode = 'mirror';
+
+let charge = 0, armed = true, releaseT = 1, flash = 0, lastOkT = -1;
+let lastHands = [], signNow = false, gest = { n: 0 };
+const parts = [], events = [], takes = []; let takeId = 0, moveRec = null;
+let lastVideoTime = -1, lastTs = 0, lastNow = performance.now(), perfMs = 0;
+
+const clock = () => performance.now() / 1000;
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const easeOutBack = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2; };
+
+// ---------- init ----------
+$('#startBtn').onclick = async () => {
+  $('#startBtn').disabled = true; $('#err').textContent = '';
+  ensureAudio();
+  try { await init(); $('#intro').hidden = true; }
+  catch (e) { console.error(e); $('#err').textContent = e.message || String(e); $('#startBtn').disabled = false; $('#startBtn').textContent = 'Try again'; }
+};
+async function create(Task, opts) {
+  try { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'GPU' } }); }
+  catch { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'CPU' } }); }
+}
+async function init() {
+  $('#startBtn').textContent = 'Loading models…';
+  files = await FilesetResolver.forVisionTasks(WASM);
+  [hands] = await Promise.all([
+    create(HandLandmarker, { baseOptions: { modelAssetPath: HAND_MODEL }, runningMode: 'VIDEO', numHands: 2,
+      minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.35 }),
+    loadSegmenter('hd').catch(() => { setQualityUi('fast'); return loadSegmenter('fast'); }),
+  ]);
+  $('#startBtn').textContent = 'Starting camera…';
+  await attachStream(await openCamera());
+  if (!initGL()) { snap = false; $('#snapBtn').classList.remove('on'); $('#snapBtn').disabled = true; $('#snapBtn').title = 'Edge snapping needs WebGL2'; }
+  requestAnimationFrame(loop);
+}
+
+// ---------- camera choice ----------
+// Virtual cameras (OBS etc.) must never be our input: when OBS captures this window and feeds it
+// back as a camera, the page would film itself → infinite hall of mirrors.
+const VIRTUAL_CAM = /obs|virtual|ndi|syphon|mmhmm|snap camera/i;
+const CAM_BASE = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+const getCam = id => navigator.mediaDevices.getUserMedia({ audio: false,
+  video: id ? { ...CAM_BASE, deviceId: { exact: id } } : { ...CAM_BASE, facingMode: 'user' } });
+async function openCamera() {
+  const saved = localStorage.getItem('cloneSignCam');
+  let stream = saved ? await getCam(saved).catch(() => null) : null;
+  if (!stream) stream = await getCam();
+  if (VIRTUAL_CAM.test(stream.getVideoTracks()[0].label)) {
+    const real = (await navigator.mediaDevices.enumerateDevices())
+      .filter(d => d.kind === 'videoinput' && d.label && !VIRTUAL_CAM.test(d.label));
+    if (real.length) { stream.getTracks().forEach(t => t.stop()); stream = await getCam(real[0].deviceId); }
+  }
+  return stream;
+}
+async function attachStream(stream) {
+  const old = video.srcObject; video.srcObject = stream; await video.play();
+  if (old && old !== stream) old.getTracks().forEach(t => t.stop());
+  W = video.videoWidth || 1280; H = video.videoHeight || 720;
+  for (const c of [out, frame, cut]) if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  segIn.width = Math.min(SEG_IN_W, W); segIn.height = Math.round(segIn.width * H / W);
+  if (glc) { glc.width = W; glc.height = H; }
+  allocRing(); prevConf = null; lastVideoTime = -1;
+  const track = stream.getVideoTracks()[0];
+  await fillCameraList(track.getSettings().deviceId);
+  toast(`Camera: ${track.label || 'default'} · ${W}×${H}`);
+}
+async function fillCameraList(currentId) {
+  const sel = $('#camSel'), cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  sel.innerHTML = '';
+  cams.forEach((d, k) => {
+    const o = document.createElement('option'); o.value = d.deviceId;
+    o.textContent = (d.label || `Camera ${k + 1}`) + (VIRTUAL_CAM.test(d.label) ? ' (virtual — loops!)' : '');
+    o.selected = d.deviceId === currentId; sel.append(o);
+  });
+  sel.hidden = cams.length < 2;
+}
+async function switchCamera(id) {
+  try { localStorage.setItem('cloneSignCam', id); await attachStream(await getCam(id)); }
+  catch (e) { console.error(e); toast('Could not open that camera'); }
+}
+
+// full-res copies of you for the mirroring clones; Echo needs a longer history
+function allocRing() {
+  const n = echo ? RING_FULL : RING_SMALL;
+  ring = Array.from({ length: n }, (_, k) => {
+    if (ring[k] && ring[k].c.width === W) return ring[k];
+    const [c, x] = mk(); c.width = W; c.height = H; return { c, x };
+  });
+  ringHead = -1; ringCount = 0;
+}
+
+// ---------- GPU edge snapping ----------
+// Joint bilateral upsampling. The low-res mask says roughly where you are; every full-res pixel
+// then takes mask values only from nearby cells whose colour matches its own, so the outline
+// lands on the real edges of the camera image (shoulder vs wall, hair vs curtain).
+let gl = null, glc, glProg, texVideo, texMask, glU = {};
+function initGL() {
+  try {
+    glc = document.createElement('canvas'); glc.width = W; glc.height = H;
+    const g = glc.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false, alpha: true });
+    if (!g) return false;
+    const sh = (type, src) => { const o = g.createShader(type); g.shaderSource(o, src); g.compileShader(o);
+      if (!g.getShaderParameter(o, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(o)); return o; };
+    glProg = g.createProgram();
+    g.attachShader(glProg, sh(g.VERTEX_SHADER, `#version 300 es
+      in vec2 p; out vec2 vUv;
+      void main() { vUv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }`));
+    g.attachShader(glProg, sh(g.FRAGMENT_SHADER, `#version 300 es
+      precision highp float;
+      uniform sampler2D uVideo, uMask;
+      uniform vec2 uMaskSize, uEdge;
+      uniform float uLod, uSigmaR;
+      in vec2 vUv; out vec4 o;
+      void main() {
+        vec2 uv = vec2(1.0 - vUv.x, vUv.y);          // output is mirrored, textures are not
+        vec3 ip = texture(uVideo, uv).rgb;
+        vec2 g = uv * uMaskSize - 0.5, b = floor(g);
+        float sw = 0.0, sa = 0.0;
+        for (int j = -2; j <= 3; j++) for (int i = -2; i <= 3; i++) {
+          vec2 cell = b + vec2(float(i), float(j));
+          vec2 q = (cell + 0.5) / uMaskSize;
+          vec2 d = cell - g;
+          float ws = exp(-dot(d, d) * 0.3);                         // nearby cells count more
+          vec3 dc = ip - textureLod(uVideo, q, uLod).rgb;           // colour of that cell
+          float wr = exp(-dot(dc, dc) / (2.0 * uSigmaR * uSigmaR)); // similar colour counts more
+          float w = ws * (wr + 1e-3);
+          sw += w; sa += w * texture(uMask, q).r;
+        }
+        float a = smoothstep(uEdge.x, uEdge.y, sa / sw);
+        o = vec4(ip * a, a);
+      }`));
+    g.linkProgram(glProg);
+    if (!g.getProgramParameter(glProg, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(glProg));
+    g.useProgram(glProg);
+    const buf = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, buf);
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+    const loc = g.getAttribLocation(glProg, 'p'); g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
+    const tex = (minF) => { const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, minF); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE); return t; };
+    texVideo = tex(g.LINEAR_MIPMAP_LINEAR); texMask = tex(g.LINEAR);
+    for (const n of ['uVideo', 'uMask', 'uMaskSize', 'uEdge', 'uLod', 'uSigmaR']) glU[n] = g.getUniformLocation(glProg, n);
+    g.uniform1i(glU.uVideo, 0); g.uniform1i(glU.uMask, 1); g.uniform1f(glU.uSigmaR, 0.12);
+    g.pixelStorei(g.UNPACK_ALIGNMENT, 1);
+    gl = g; return true;
+  } catch (e) { console.warn('Edge snapping unavailable:', e); gl = null; return false; }
+}
+function snapCut() {
+  const g = gl, [lo, hi] = GL_EDGES[edge];
+  g.viewport(0, 0, W, H);
+  g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, texVideo);
+  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, video); g.generateMipmap(g.TEXTURE_2D);
+  g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, texMask);
+  g.texImage2D(g.TEXTURE_2D, 0, g.R8, maskC.width, maskC.height, 0, g.RED, g.UNSIGNED_BYTE, confU8);
+  g.uniform2f(glU.uMaskSize, maskC.width, maskC.height); g.uniform2f(glU.uEdge, lo, hi);
+  g.uniform1f(glU.uLod, Math.log2(W / maskC.width));
+  g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3);
+  cctx.globalCompositeOperation = 'copy'; cctx.drawImage(glc, 0, 0); cctx.globalCompositeOperation = 'source-over';
+}
+function cpuCut() {
+  cctx.globalCompositeOperation = 'copy'; cctx.drawImage(frame, 0, 0);
+  cctx.globalCompositeOperation = 'destination-in';
+  cctx.save(); cctx.imageSmoothingEnabled = true; cctx.imageSmoothingQuality = 'high';
+  cctx.translate(W, 0); cctx.scale(-1, 1);
+  // applying the mask twice squares the alpha: the soft edge shifts inward, so the
+  // half-transparent rim no longer carries a line of wall colour around you
+  cctx.drawImage(maskC, 0, 0, W, H); cctx.drawImage(maskC, 0, 0, W, H); cctx.restore();
+  cctx.globalCompositeOperation = 'source-over';
+}
+
+async function loadSegmenter(q) {
+  if (!segmenters[q]) segmenters[q] = await create(ImageSegmenter, { baseOptions: { modelAssetPath: SEG_MODELS[q] },
+    runningMode: 'VIDEO', outputCategoryMask: false, outputConfidenceMasks: true });
+  segmenter = segmenters[q]; quality = q; prevConf = null;
+  return segmenter;
+}
+function setQualityUi(q) { $('#hdBtn').classList.toggle('on', q === 'hd'); }
+async function setQuality(q) {
+  setQualityUi(q);
+  try { await loadSegmenter(q); toast(q === 'hd' ? 'HD cutout on' : 'Fast cutout on'); }
+  catch (e) { console.error(e); setQualityUi(quality); toast('Could not load that model'); }
+}
+function setEdge(e) {
+  edge = e;
+  document.querySelectorAll('#edgeSeg button').forEach(b => b.classList.toggle('on', b.dataset.e === e));
+}
+
+// ---------- per-frame vision ----------
+function processFrame() {
+  let ts = performance.now(); if (ts <= lastTs) ts = lastTs + 1; lastTs = ts;
+
+  fctx.save(); fctx.translate(W, 0); fctx.scale(-1, 1); fctx.drawImage(video, 0, 0, W, H); fctx.restore();
+
+  sctx.drawImage(video, 0, 0, segIn.width, segIn.height);
+  segmenter.segmentForVideo(segIn, ts, res => {
+    const masks = res.confidenceMasks; if (!masks || !masks.length) return;
+    // multiclass: mask 0 is "background" → person = 1 - bg. single-class: the mask is the person.
+    const multi = masks.length > 1, m = masks[multi ? 0 : masks.length - 1];
+    const raw = m.getAsFloat32Array(), mw = m.width, mh = m.height;
+    // The model thinks at ~256px and the library blows that up blocky (stair-step edges).
+    // So: box-average down to MASK_W (≈ the model's real detail), threshold there, and let the
+    // canvas's bilinear upscale turn each step into a smooth, feathered ramp.
+    const sw_ = Math.min(MASK_W, mw), sh_ = Math.max(1, Math.round(sw_ * mh / mw));
+    if (!maskImg || maskImg.width !== sw_ || maskImg.height !== sh_) {
+      maskC.width = sw_; maskC.height = sh_; maskImg = mctx.createImageData(sw_, sh_); maskImg.data.fill(255);
+    }
+    const n = sw_ * sh_;
+    if (!prevConf || prevConf.length !== n) { prevConf = new Float32Array(n); confU8 = new Uint8Array(n); }
+    const [lo, hi] = EDGES[edge], span = hi - lo, fx = mw / sw_, fy = mh / sh_;
+    const d = maskImg.data; let sx = 0, sy = 0, sw = 0, x0 = sw_, x1 = -1, y0 = sh_, y1 = -1;
+    for (let y = 0, i = 0; y < sh_; y++) {
+      const ya = Math.min(mh - 1, ((y + 0.25) * fy) | 0) * mw, yb = Math.min(mh - 1, ((y + 0.75) * fy) | 0) * mw;
+      for (let x = 0; x < sw_; x++, i++) {
+        const xa = Math.min(mw - 1, ((x + 0.25) * fx) | 0), xb = Math.min(mw - 1, ((x + 0.75) * fx) | 0);
+        let c = (raw[ya + xa] + raw[ya + xb] + raw[yb + xa] + raw[yb + xb]) * 0.25;
+        if (multi) c = 1 - c;
+        c = prevConf[i] = prevConf[i] * 0.3 + c * 0.7;   // light temporal smoothing: no flicker, no visible lag
+        confU8[i] = c * 255;
+        let v = (c - lo) / span; v = v < 0 ? 0 : v > 1 ? 1 : v; v = v * v * (3 - 2 * v);
+        d[i * 4 + 3] = v * 255;
+        if (v > 0.15) {
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (v > 0.5) { sx += x; sy += y; sw++; }
+        }
+      }
+    }
+    mctx.putImageData(maskImg, 0, 0);
+    if (sw > 30) {
+      personCx += ((1 - sx / sw / sw_) - personCx) * 0.3; personCy += (sy / sw / sh_ - personCy) * 0.3;
+      const pad = 0.02 * W;  // bbox in mirrored output pixels
+      const bx0 = Math.max(0, W * (1 - (x1 + 1) / sw_) - pad), bx1 = Math.min(W, W * (1 - x0 / sw_) + pad);
+      const by0 = Math.max(0, H * y0 / sh_ - pad), by1 = Math.min(H, H * (y1 + 1) / sh_ + pad);
+      bbox = { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 };
+    } else bbox = null;
+    hasMask = true;
+  });
+
+  if (hasMask) {
+    if (gl && snap && confU8) snapCut(); else cpuCut();
+    ringHead = (ringHead + 1) % ring.length;
+    const r = ring[ringHead]; r.x.globalCompositeOperation = 'copy'; r.x.drawImage(cut, 0, 0);
+    ringCount = Math.min(ringCount + 1, ring.length);
+    if (moveRec && moveRec.phase === 'rec') captureMoveFrame(clock() - moveRec.start);
+  }
+
+  const hr = hands.detectForVideo(video, ts);
+  lastHands = (hr.landmarks || []).map(lm => lm.map(p => ({ x: (1 - p.x) * W, y: p.y * H })));
+  gest = analyzeSign(lastHands);
+  const now = clock();
+  if (gest.ok) lastOkT = now;
+  signNow = gest.ok || (now - lastOkT < (gest.n ? GRACE_S : GRACE_S / 2));
+}
+
+// ---------- gesture ----------
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+function segsIntersect(p1, p2, q1, q2) {
+  return ((cross(q1, q2, p1) > 0) !== (cross(q1, q2, p2) > 0)) && ((cross(p1, p2, q1) > 0) !== (cross(p1, p2, q2) > 0));
+}
+function ptSeg(p, a, b) {
+  const vx = b.x - a.x, vy = b.y - a.y, t = clamp(((p.x - a.x) * vx + (p.y - a.y) * vy) / (vx * vx + vy * vy + 1e-9));
+  return Math.hypot(p.x - a.x - t * vx, p.y - a.y - t * vy);
+}
+function segDist(p1, p2, q1, q2) {
+  if (segsIntersect(p1, p2, q1, q2)) return 0;
+  return Math.min(ptSeg(p1, q1, q2), ptSeg(p2, q1, q2), ptSeg(q1, p1, p2), ptSeg(q2, p1, p2));
+}
+function analyzeHand(l) {
+  const ext = (tip, pip) => dist(l[0], l[tip]) > dist(l[0], l[pip]) * 1.08;
+  const i = ext(8, 6), m = ext(12, 10), r = ext(16, 14), p = ext(20, 18);
+  return {
+    index: i, two: i && m && !(r && p), open: i && m && r && p, palm: dist(l[0], l[9]),
+    dir: { x: (l[8].x + l[12].x - l[5].x - l[9].x) / 2, y: (l[8].y + l[12].y - l[5].y - l[9].y) / 2 },
+    segs: [[l[5], l[8]], [l[9], l[12]]],
+    mid: { x: (l[6].x + l[7].x + l[10].x + l[11].x) / 4, y: (l[6].y + l[7].y + l[10].y + l[11].y) / 4 },
+  };
+}
+function analyzeSign(hs) {
+  const g = { n: hs.length, ok: false };
+  if (hs.length < 2) return g;
+  const a = analyzeHand(hs[0]), b = analyzeHand(hs[1]);
+  // one hand must clearly show two fingers; the other (often half hidden) just needs its index visible
+  g.fingers = ((a.two && b.index) || (b.two && a.index)) && !(a.open && b.open);
+  const cos = Math.abs(a.dir.x * b.dir.x + a.dir.y * b.dir.y) / (Math.hypot(a.dir.x, a.dir.y) * Math.hypot(b.dir.x, b.dir.y) + 1e-6);
+  g.angle = Math.round(Math.acos(Math.min(1, cos)) * 180 / Math.PI);
+  const palm = (a.palm + b.palm) / 2;
+  let sd = Infinity;
+  for (const [p1, p2] of a.segs) for (const [q1, q2] of b.segs) sd = Math.min(sd, segDist(p1, p2, q1, q2));
+  g.touch = sd < palm * 0.35 || dist(a.mid, b.mid) < palm * 1.2;
+  g.ok = g.fingers && g.angle >= MIN_ANGLE && g.touch;
+  return g;
+}
+
+// ---------- clones ----------
+const activeIdx = (n = count) => n === 1 ? [STANDIN] : SLOTS.map((_, i) => i).filter(i => i < n && i !== STANDIN);
+function slotRect(i, s = 1) {
+  const sl = SLOTS[i], sc = sl.s * s, dw = W * sc, dh = H * sc, cx = W / 2 + sl.x * W;
+  return { dx: cx - dw / 2, dy: H - dh, dw, dh, sc };
+}
+function puffAt(i) { const r = slotRect(i); puff(r.dx + personCx * r.dw, r.dy + personCy * r.dh, W * r.sc * 0.2); }
+function showClone(i, t0) {
+  clones[i] = i === STANDIN ? { on: true, t0, off: 0, rate: 1 } : { on: true, t0, off: Math.random() * 20, rate: 0.85 + Math.random() * 0.3 };
+  events.push({ at: t0, fn: () => { puffAt(i); poof(0.45); } });
+}
+function hideClone(i, t0) {
+  if (!clones[i].on) return;
+  clones[i] = { ...clones[i], on: false, t0 };
+  events.push({ at: t0, fn: () => { puffAt(i); poof(0.35); } });
+}
+function summon() {
+  active = true; flash = 1; poof(1, true);
+  const now = clock();
+  activeIdx().forEach((i, k) => showClone(i, now + 0.05 + k * 0.07));
+}
+function dismiss() { active = false; const now = clock(); SLOTS.forEach((_, i) => hideClone(i, now + i * 0.04)); }
+function toggleClones() { if (!hasMask) return; active ? dismiss() : summon(); }
+function setCount(n) {
+  count = n;
+  document.querySelectorAll('#countSeg button').forEach(b => b.classList.toggle('on', +b.dataset.n === n));
+  if (n === 1 && !takes.length) toast('Stand-in needs a move: sit like you\'re in the meeting, press M, nod for 5 s');
+  if (!active) return;
+  const want = activeIdx(n), now = clock(); let k = 0;
+  SLOTS.forEach((_, i) => {
+    if (want.includes(i) && !clones[i].on) showClone(i, now + (k++) * 0.07);
+    if (!want.includes(i) && clones[i].on) hideClone(i, now + (k++) * 0.05);
+  });
+}
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  if (m !== 'mirror' && !takes.length) toast('Record a move first (M) — until then clones mirror you');
+}
+function cloneVis(c, now) {
+  if (c.on) { const k = (now - c.t0 - 0.10) / 0.16; if (k <= 0) return null; const e = clamp(k); return { a: e, s: 0.9 + 0.1 * easeOutBack(e) }; }
+  const k = (now - c.t0) / 0.12; if (k >= 1) return null; if (k < 0) return { a: 1, s: 1 };
+  return { a: 1 - k, s: 1 + 0.04 * k };
+}
+function ringAt(d) { d = Math.min(d, ringCount - 1); return ring[(ringHead - d + ring.length) % ring.length].c; }
+function cloneActs(i) { return takes.length > 0 && (i === STANDIN || mode === 'act' || (mode === 'mix' && MIX_ACTS[i])); }
+function drawClone(i, v, now) {
+  const r = slotRect(i, v.s), c = clones[i];
+  ctx.globalAlpha = v.a;
+  if (cloneActs(i)) {
+    const tk = i === STANDIN ? takes[takes.length - 1] : takes[i % takes.length];
+    const f = takeFrame(tk, (now - c.t0) * c.rate + c.off);
+    if (f) ctx.drawImage(f.c, r.dx + f.x * r.dw, r.dy + f.y * r.dh, f.w * r.dw, f.h * r.dh);
+  } else {
+    ctx.drawImage(ringAt(SLOTS[i].d * (echo ? 4 : 1)), r.dx, r.dy, r.dw, r.dh);
+  }
+}
+
+// ---------- recorded moves ----------
+function captureMoveFrame(t) {
+  if (!bbox || bbox.w < 4 || bbox.h < 4) return;
+  const fr = moveRec.frames; if (fr.length && t - fr[fr.length - 1].t < 1 / TAKE_FPS - 0.004) return;
+  const [c, x] = mk();
+  c.width = Math.max(1, Math.round(bbox.w * TAKE_SCALE)); c.height = Math.max(1, Math.round(bbox.h * TAKE_SCALE));
+  x.drawImage(cut, bbox.x, bbox.y, bbox.w, bbox.h, 0, 0, c.width, c.height);
+  moveRec.frames.push({ c, x: bbox.x / W, y: bbox.y / H, w: bbox.w / W, h: bbox.h / H, t });
+}
+// ping-pong playback so the loop never jumps
+function takeFrame(tk, t) {
+  const n = tk.frames.length; if (!n) return null;
+  const D = tk.dur, P = 2 * D; let ph = ((t % P) + P) % P; if (ph > D) ph = P - ph;
+  return tk.frames[Math.min(n - 1, Math.floor(ph / D * n))];
+}
+function toggleMove() {
+  ensureAudio();
+  if (!moveRec) {
+    if (!hasMask) return;
+    moveRec = { phase: 'count', t0: clock(), frames: [], lastK: 0 };
+    $('#moveBtn').classList.add('on'); return;
+  }
+  if (moveRec.phase === 'count') { moveRec = null; $('#moveBtn').classList.remove('on'); $('#big').hidden = true; return; }
+  finishMove();
+}
+function finishMove() {
+  const mr = moveRec; moveRec = null;
+  $('#moveBtn').classList.remove('on'); $('#big').hidden = true;
+  if (mr.frames.length < 8) { toast('Move too short — try again'); return; }
+  takes.push({ id: ++takeId, frames: mr.frames, dur: Math.max(0.2, mr.frames[mr.frames.length - 1].t) });
+  if (takes.length > MAX_TAKES) takes.shift();
+  beep(990, 0.12);
+  if (mode === 'mirror') setMode('act');
+  renderTakes();
+  toast(`Move ${takeId} saved — clones will act it out`);
+}
+function renderTakes() {
+  const el = $('#takes'); el.innerHTML = '';
+  takes.forEach(t => {
+    const chip = document.createElement('span'); chip.className = 'chip';
+    chip.innerHTML = `Move ${t.id} <small>${t.dur.toFixed(1)}s</small><button title="Delete move">✕</button>`;
+    chip.querySelector('button').onclick = () => { takes.splice(takes.indexOf(t), 1); renderTakes(); };
+    el.append(chip);
+  });
+  el.hidden = !takes.length;
+}
+function stepMoveRec(now) {
+  if (!moveRec) return;
+  const big = $('#big');
+  if (moveRec.phase === 'count') {
+    const e = now - moveRec.t0, k = 3 - Math.floor(e);
+    if (e >= 3) { moveRec.phase = 'rec'; moveRec.start = now; beep(880, 0.18); }
+    else {
+      if (k !== moveRec.lastK) { moveRec.lastK = k; beep(520, 0.09); }
+      big.hidden = false; big.className = ''; big.textContent = k;
+    }
+  }
+  if (moveRec && moveRec.phase === 'rec') {
+    const r = now - moveRec.start;
+    big.hidden = false; big.className = 'small';
+    big.innerHTML = `<span>● Recording move · ${(MOVE_MAX_S - r).toFixed(1)}s</span>`;
+    if (r >= MOVE_MAX_S) finishMove();
+  }
+}
+
+// ---------- smoke ----------
+const sprite = (() => {
+  const [c, x] = mk(); c.width = c.height = 128;
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.45, 'rgba(232,230,236,0.55)'); g.addColorStop(1, 'rgba(210,208,215,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128); return c;
+})();
+function puff(x, y, size) {
+  const k = W / 1280;
+  for (let n = 0; n < 34; n++) {
+    const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()), sp = (40 + Math.random() * 240) * k;
+    parts.push({ x: x + Math.cos(a) * size * 0.7 * rr, y: y + Math.sin(a) * size * 1.2 * rr,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.8 - 40 * k,
+      r: size * (0.35 + Math.random() * 0.45), g: size * (1 + Math.random() * 1.4), life: 0, max: 0.55 + Math.random() * 0.65 });
+  }
+}
+function stepParts(dt) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.life += dt;
+    if (p.life >= p.max) { parts.splice(i, 1); continue; }
+    const drag = Math.exp(-3.2 * dt); p.vx *= drag; p.vy = p.vy * drag - 25 * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.g * dt; p.g *= Math.exp(-2 * dt);
+  }
+}
+function drawParts() {
+  for (const p of parts) {
+    ctx.globalAlpha = Math.pow(1 - p.life / p.max, 1.4) * 0.9;
+    ctx.drawImage(sprite, p.x - p.r, p.y - p.r, p.r * 2, p.r * 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- sound (synth, also fed into recordings) ----------
+let actx, master, recDest;
+function ensureAudio() {
+  if (!actx) {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain(); master.connect(actx.destination);
+    recDest = actx.createMediaStreamDestination(); master.connect(recDest);
+  }
+  if (actx.state === 'suspended') actx.resume();
+}
+function poof(vol = 1, big = false) {
+  if (!actx || !soundOn) return;
+  const t = actx.currentTime, len = big ? 0.8 : 0.5;
+  const buf = actx.createBuffer(1, Math.floor(actx.sampleRate * len), actx.sampleRate), ch = buf.getChannelData(0);
+  for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length) ** 2;
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(big ? 5000 : 3200, t); lp.frequency.exponentialRampToValueAtTime(250, t + len * 0.9);
+  const g = actx.createGain(); g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  src.connect(lp).connect(g).connect(master); src.start(t);
+  if (big) {
+    const o = actx.createOscillator(), og = actx.createGain();
+    o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.35);
+    og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.7, t + 0.01); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+    o.connect(og).connect(master); o.start(t); o.stop(t + 0.45);
+  }
+}
+function beep(freq, len) {   // countdown beeps go to speakers only, not into recordings
+  if (!actx || !soundOn) return;
+  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.value = freq; g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.25, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + len + 0.02);
+}
+
+// ---------- render loop ----------
+function loop() {
+  requestAnimationFrame(loop);
+  const nowMs = performance.now(), dt = Math.min(0.1, (nowMs - lastNow) / 1000); lastNow = nowMs;
+  const now = nowMs / 1000;
+
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) { lastVideoTime = video.currentTime; const t0 = performance.now(); processFrame(); perfMs += (performance.now() - t0 - perfMs) * 0.1; }
+
+  // gesture charge (fills while held, drains slowly so a flicker doesn't reset it)
+  if (signNow) { releaseT = 0; if (armed) charge = clamp(charge + dt / HOLD_S); }
+  else { releaseT += dt; charge = clamp(charge - dt / 0.9); if (releaseT > 0.35) armed = true; }
+  if (armed && charge >= 1 && !moveRec) { armed = false; charge = 0; toggleClones(); }
+
+  for (let i = events.length - 1; i >= 0; i--) if (events[i].at <= now) { events[i].fn(); events.splice(i, 1); }
+  stepParts(dt);
+  stepMoveRec(now);
+
+  ctx.globalAlpha = 1; ctx.drawImage(frame, 0, 0);
+  let any = false;
+  if (ringCount) for (const i of DRAW_ORDER) {
+    const v = cloneVis(clones[i], now); if (!v) continue;
+    any = true; drawClone(i, v, now);
+  }
+  ctx.globalAlpha = 1;
+  if (any) ctx.drawImage(cut, 0, 0);
+  drawParts();
+  if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash * 0.35})`; ctx.fillRect(0, 0, W, H); flash = Math.max(0, flash - dt * 4); }
+  if (showHands) drawHands();
+
+  updateHud();
+}
+
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function drawHands() {
+  ctx.lineWidth = 3 * W / 1280; ctx.strokeStyle = signNow ? '#ff7a1a' : 'rgba(255,255,255,.85)'; ctx.fillStyle = ctx.strokeStyle;
+  for (const l of lastHands) {
+    ctx.beginPath(); for (const [a, b] of BONES) { ctx.moveTo(l[a].x, l[a].y); ctx.lineTo(l[b].x, l[b].y); } ctx.stroke();
+    for (const p of l) { ctx.beginPath(); ctx.arc(p.x, p.y, 3.5 * W / 1280, 0, 7); ctx.fill(); }
+  }
+}
+
+let hudMsg = '', dbgMsg = '', toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+function updateHud() {
+  ringFill.style.strokeDashoffset = (94.25 * (1 - charge)).toFixed(2);
+  const n = gest.n;
+  const msg = moveRec ? 'Recording a move…'
+    : !armed && signNow ? 'Release the sign'
+    : signNow ? 'Hold it…'
+    : n === 0 ? (active ? 'Make the sign again to dismiss' : 'Show both hands')
+    : n === 1 ? 'Need both hands in frame'
+    : 'Cross index + middle fingers';
+  if (msg !== hudMsg) { hudMsg = msg; statusText.textContent = msg; }
+  const dbg = $('#signChecks'); dbg.hidden = !showHands;
+  if (showHands) {
+    const ok = v => v ? '<b class="y">✓</b>' : '<b class="n">✗</b>';
+    const s = `hands ${n}/2 ${ok(n >= 2)} · fingers ${n >= 2 ? ok(gest.fingers) : '–'} · angle ${n >= 2 ? gest.angle + '° ' + ok(gest.angle >= MIN_ANGLE) : '–'} · touching ${n >= 2 ? ok(gest.touch) : '–'} · ${perfMs.toFixed(0)} ms/frame`;
+    if (s !== dbgMsg) { dbgMsg = s; dbg.innerHTML = s; }
+  }
+  if (rec) { const s = Math.floor((Date.now() - recStart) / 1000); $('#recTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+}
+
+// ---------- video recording ----------
+let rec = null, recStart = 0;
+function toggleRec() {
+  if (rec) { rec.stop(); return; }
+  ensureAudio();
+  const tracks = [...out.captureStream(30).getVideoTracks(), ...recDest.stream.getAudioTracks()];
+  const types = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const mimeType = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  const r = new MediaRecorder(new MediaStream(tracks), mimeType ? { mimeType, videoBitsPerSecond: 16e6 } : {});
+  const chunks = [];
+  r.ondataavailable = e => e.data.size && chunks.push(e.data);
+  r.onstop = () => {
+    const blob = new Blob(chunks, { type: r.mimeType });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `clone-sign-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.${r.mimeType.includes('mp4') ? 'mp4' : 'webm'}`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    rec = null; $('#recBtn').classList.remove('on'); $('#recBadge').hidden = true;
+  };
+  r.start(250); rec = r; recStart = Date.now();
+  $('#recBtn').classList.add('on'); $('#recBadge').hidden = false;
+}
+
+// ---------- controls ----------
+document.querySelectorAll('#countSeg button').forEach(b => b.onclick = () => setCount(+b.dataset.n));
+function toggleUi() { const on = document.body.classList.toggle('clean'); if (on) toast('Controls hidden — press U to bring them back'); }
+$('#hideBtn').onclick = toggleUi;
+$('#camSel').onchange = e => { switchCamera(e.target.value); e.target.blur(); };
+document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.m));
+$('#echoBtn').onclick = e => { echo = !echo; e.currentTarget.classList.toggle('on', echo); if (ring.length) allocRing(); };
+$('#snapBtn').onclick = e => { if (!gl) return; snap = !snap; e.currentTarget.classList.toggle('on', snap); toast(snap ? 'Edge snapping on' : 'Edge snapping off'); };
+document.querySelectorAll('#edgeSeg button').forEach(b => b.onclick = () => setEdge(b.dataset.e));
+$('#hdBtn').onclick = () => setQuality(quality === 'hd' ? 'fast' : 'hd');
+$('#handsBtn').onclick = e => { showHands = !showHands; e.currentTarget.classList.toggle('on', showHands); };
+$('#soundBtn').onclick = e => { soundOn = !soundOn; e.currentTarget.classList.toggle('on', soundOn); };
+$('#castBtn').onclick = () => { ensureAudio(); toggleClones(); };
+$('#moveBtn').onclick = toggleMove;
+$('#recBtn').onclick = toggleRec;
+document.addEventListener('click', e => e.target.closest('button')?.blur());
+document.addEventListener('keydown', e => {
+  if (!$('#intro').hidden) return;
+  if (e.code === 'Space') { e.preventDefault(); ensureAudio(); toggleClones(); }
+  else if (e.key === 'h' || e.key === 'H') $('#handsBtn').click();
+  else if (e.key === 'r' || e.key === 'R') toggleRec();
+  else if (e.key === 'm' || e.key === 'M') toggleMove();
+  else if (e.key === 'e' || e.key === 'E') $('#echoBtn').click();
+  else if (e.key === 's' || e.key === 'S') $('#snapBtn').click();
+  else if (e.key === 't' || e.key === 'T') setEdge({ tight: 'normal', normal: 'soft', soft: 'tight' }[edge]);
+  else if (['1', '2', '4', '6'].includes(e.key)) setCount(+e.key);
+  else if (e.key === 'u' || e.key === 'U') toggleUi();
+});
+</script>
+</body>
+</html>
