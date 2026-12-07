@@ -39,6 +39,10 @@ Don't minimize the Clone Sign window — macOS stops capturing minimized windows
 
 ## How it works
 
+**In short:** One AI model works out which pixels of the camera image are you, and cuts you out of the background. A second one tracks your fingers. When it sees your fingers crossed in the sign, the app pastes copies of your cut-out around the screen in a puff of smoke. Each copy shows you from a few frames earlier, so they follow your movements a moment later, or replays a move you recorded so it acts on its own.
+
+The details, for developers:
+
 Everything is in `index.html`: plain HTML, CSS and JavaScript (ES modules), no framework and no build step. The machine-learning models come from Google's [MediaPipe Tasks Vision](https://ai.google.dev/edge/mediapipe) (`@mediapipe/tasks-vision` 0.10.14, loaded from a CDN). They run locally in the browser on WebAssembly, using the GPU when available, so no video leaves the computer.
 
 ```mermaid
